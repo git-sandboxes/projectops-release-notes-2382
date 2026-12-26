@@ -1,0 +1,85 @@
+"""심사 정책과 배포 경합 회귀 검증. 외부 API 호출은 모두 대체한다."""
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+spec = importlib.util.spec_from_file_location("store_review", Path(__file__).parents[1] / "store_review.py")
+review = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(review)
+SALE = {"version": "1.0", "appVersionState": "READY_FOR_SALE"}
+WAIT = {"version": "2.0", "appStoreState": "WAITING_FOR_REVIEW"}
+ACTIVE = {**WAIT, "appVersionState": "IN_REVIEW"}
+
+
+@pytest.mark.parametrize("policy,versions,version,submits,expected", [
+    ("auto", [SALE, WAIT], "2.1", True, "replace"),
+    ("auto", [SALE, ACTIVE], "2.1", True, "queue"),
+    ("auto", [WAIT], "2.1", True, "queue"),
+    ("replace", [ACTIVE], "1.9", True, "skip"),
+    ("replace", [ACTIVE], "2.0.0", True, "skip"),
+    ("replace", [WAIT], None, True, "skip"),
+    ("auto", [SALE], "3", False, "prepare"),
+    ("auto", [WAIT], "3", False, "hold"),
+    ("hold", [], "3", True, "hold"),
+    ("hold", [SALE], "3", False, "hold"),
+    ("auto", None, "3", True, "queue"),
+])
+def test_decision(policy, versions, version, submits, expected):
+    assert review.decide(policy, versions, version, submits)["action"] == expected
+
+
+@pytest.mark.parametrize("changed", ["newer", "retag", "review", "removed", "unchanged"])
+def test_queue_revalidation(monkeypatch, tmp_path, changed):
+    monkeypatch.setattr(review, "is_deploy_ancestor", lambda sha: True)
+    refs = [{"ref": "refs/tags/store-queue/ios/3.0/7", "object": {"sha": "a" * 40, "type": "commit"}}]
+    if changed == "newer":
+        refs.append({"ref": "refs/tags/store-queue/ios/3.0/8", "object": refs[0]["object"]})
+    if changed == "retag":
+        refs[0]["object"]["sha"] = "b" * 40
+    if changed == "removed":
+        refs.clear()
+    monkeypatch.setattr(review, "list_queue_entries", lambda platform: review.queue_entries_from_refs(refs, platform))
+    monkeypatch.setattr(review, "read_app_store_versions", lambda _: [ACTIVE] if changed == "review" else [SALE])
+    output = tmp_path / "outputs"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    review.main(["queue-check", "--platform", "ios", "--bundle-id", "example",
+                 "--expected-ref", "refs/tags/store-queue/ios/3.0/7", "--expected-object", "a" * 40])
+    assert ("ready=true" in output.read_text()) == (changed == "unchanged")
+
+
+def test_hold_freezes_queue(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    Path("version.yml").write_text("store:\n  review_policy: hold\n")
+    monkeypatch.setenv("GITHUB_OUTPUT", "out")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", "summary")
+    monkeypatch.setattr(review, "list_queue_entries", lambda _: pytest.fail("hold must leave tags alone"))
+    review.main(["queue-due", "--platform", "ios", "--bundle-id", "app", "--payload-out", "payload"])
+    assert "due=false" in Path("out").read_text()
+    assert "hold" in Path("summary").read_text()
+
+
+@pytest.mark.parametrize("trusted", [True, False])
+def test_skip_untrusted_tags_without_deletion(monkeypatch, tmp_path, capsys, trusted):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GITHUB_OUTPUT", "out")
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", "summary")
+    refs = [{"ref": f"refs/tags/store-queue/ios/{i}.0/1", "object": {"sha": str(i)*40, "type": "commit"}}
+            for i in (1, 2, 3)]
+    monkeypatch.setattr(review, "list_queue_entries", lambda p: review.queue_entries_from_refs(refs, p))
+    monkeypatch.setattr(review, "read_app_store_versions", lambda _: [SALE])
+    monkeypatch.setattr(review, "is_deploy_ancestor", lambda sha: trusted and sha == "2"*40)
+    deleted = []
+    monkeypatch.setattr(review, "delete_queue_entries", lambda entries: deleted.extend(entries) or entries)
+    review.main(["queue-due", "--platform", "ios", "--bundle-id", "app", "--payload-out", "payload"])
+    assert "::error::" in capsys.readouterr().out
+    assert not deleted
+    if trusted:
+        assert "version=2.0" in Path("out").read_text()
+        review.main(["queue-check", "--platform", "ios", "--bundle-id", "app", "--expected-ref", refs[1]["ref"], "--expected-object", "2"*40])
+        assert "ready=true" in Path("out").read_text()
+        review.main(["queue-clear", "--platform", "ios", "--version", "2.0", "--build", "1"])
+        assert [e["version"] for e in deleted] == ["2.0"]
+    else:
+        assert "due=false" in Path("out").read_text()
