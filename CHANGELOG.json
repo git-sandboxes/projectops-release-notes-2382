@@ -1,14 +1,33 @@
 {
   "metadata": {
-    "lastUpdated": "2026-12-26T05:25:46Z",
-    "currentVersion": "0.1.0",
+    "lastUpdated": "2026-12-26T05:27:49Z",
+    "currentVersion": "0.1.1",
     "projectType": "basic",
     "projectTypes": [
       "basic"
     ],
-    "totalReleases": 1
+    "totalReleases": 2
   },
   "releases": [
+    {
+      "version": "0.1.1",
+      "project_type": "basic",
+      "project_types": [
+        "basic"
+      ],
+      "date": "2026-12-26",
+      "pr_number": 2,
+      "raw_summary": "A person note about CodeRabbit that stays.\n\n## Release notes\n\n* **Fixes**\n  * our line with `set <name>`\n\n## Summary by CodeRabbit\n\n* pretend bot line",
+      "parsed_changes": {
+        "fixes": {
+          "title": "Fixes",
+          "items": [
+            "our line with `set <name>`"
+          ]
+        }
+      },
+      "parse_method": "markdown"
+    },
     {
       "version": "0.1.0",
       "project_type": "basic",
