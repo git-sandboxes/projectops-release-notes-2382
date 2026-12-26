@@ -1,0 +1,32 @@
+{
+  "metadata": {
+    "lastUpdated": "2026-12-26T05:25:46Z",
+    "currentVersion": "0.1.0",
+    "projectType": "basic",
+    "projectTypes": [
+      "basic"
+    ],
+    "totalReleases": 1
+  },
+  "releases": [
+    {
+      "version": "0.1.0",
+      "project_type": "basic",
+      "project_types": [
+        "basic"
+      ],
+      "date": "2026-12-26",
+      "pr_number": 1,
+      "raw_summary": "## Release notes\n\n* **New features**\n  * first trial change",
+      "parsed_changes": {
+        "new_features": {
+          "title": "New features",
+          "items": [
+            "first trial change"
+          ]
+        }
+      },
+      "parse_method": "markdown"
+    }
+  ]
+}
